@@ -600,6 +600,21 @@ private fun TripCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(
+                        onClick = {
+                            val intent = Intent(context, com.tripcraft.app.ItineraryActivity::class.java).apply {
+                                putExtra("ID", trip.id)
+                            }
+                            context.startActivity(intent)
+                        }
+                    ) {
+                        Text(
+                            text = "🗓 Itinerary",
+                            color = TripTeal,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     TextButton(onClick = onEdit) {
                         Text(
                             text = "Edit",

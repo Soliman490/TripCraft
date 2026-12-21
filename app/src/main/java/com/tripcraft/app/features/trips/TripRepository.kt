@@ -1,25 +1,24 @@
-
 package com.tripcraft.app.features.trips
 
 import kotlinx.coroutines.flow.Flow
 
-class TripRepository(private val tripDao: TripDao) {
+open class TripRepository(private val tripDao: TripDao) {
 
-    val allTrips: Flow<List<TripEntity>> = tripDao.getAllTrips()
+    open val allTrips: Flow<List<TripEntity>> get() = tripDao.getAllTrips()
 
-    suspend fun insertTrip(trip: TripEntity) {
+    open suspend fun insertTrip(trip: TripEntity) {
         tripDao.insertTrip(trip)
     }
 
-    suspend fun updateTrip(trip: TripEntity) {
+    open suspend fun updateTrip(trip: TripEntity) {
         tripDao.updateTrip(trip)
     }
 
-    suspend fun deleteTrip(trip: TripEntity) {
+    open suspend fun deleteTrip(trip: TripEntity) {
         tripDao.deleteTrip(trip)
     }
 
-    suspend fun getTripById(tripId: Int): TripEntity? {
+    open suspend fun getTripById(tripId: Int): TripEntity? {
         return tripDao.getTripById(tripId)
     }
 }

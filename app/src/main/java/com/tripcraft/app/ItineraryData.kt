@@ -21,13 +21,16 @@ data class ItineraryItem(
 @Dao
 interface ItineraryDao {
     @Insert
-    suspend fun insert(item: ItineraryItem)
+    suspend fun insert(item: ItineraryItem): Long
 
     @Query("SELECT * FROM itinerary_items WHERE tripId = :tripId ORDER BY id ASC")
     suspend fun getForTrip(tripId: Int): List<ItineraryItem>
 
     @Update
     suspend fun update(item: ItineraryItem)
+
+    @Query("DELETE FROM itinerary_items WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Int)
 
     @Delete
     suspend fun delete(item: ItineraryItem)
