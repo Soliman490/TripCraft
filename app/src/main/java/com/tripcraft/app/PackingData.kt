@@ -14,13 +14,16 @@ data class PackingItem(
 @Dao
 interface PackingDao {
     @Insert
-    suspend fun insert(item: PackingItem)
+    suspend fun insert(item: PackingItem): Long
 
     @Query("SELECT * FROM packing_items WHERE tripId = :tripId ORDER BY id DESC")
     suspend fun getForTrip(tripId: Int): List<PackingItem>
 
     @Update
     suspend fun update(item: PackingItem)
+
+    @Query("DELETE FROM packing_items WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Int)
 
     @Delete
     suspend fun delete(item: PackingItem)
