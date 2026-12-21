@@ -21,6 +21,7 @@ import com.tripcraft.app.data.journal.TripCraftDatabase
 import com.tripcraft.app.data.settings.UserPreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,7 +37,7 @@ private val CardSand = Color(0xFFFFF3E4)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExpensesScreen(
-    tripId: Int = 1,
+    tripId: Int = 0,
     tripBudget: Double = 1000.0,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -45,9 +46,17 @@ fun ExpensesScreen(
     val scope = rememberCoroutineScope()
     val prefsRepo = remember { UserPreferencesRepository(context) }
     val currencySymbol by prefsRepo.currencyFlow.collectAsState(initial = "EGP")
+    val savedBudget by prefsRepo.budgetFlow.collectAsState(initial = tripBudget)
+    val selectedTripId by prefsRepo.selectedTripIdFlow.collectAsState(initial = 0)
+    var activeTripId by remember(tripId, selectedTripId) {
+        mutableIntStateOf(if (tripId > 0) tripId else selectedTripId)
+    }
+    val effectiveBudget = if (savedBudget > 0) savedBudget else tripBudget
 
     var expenses by remember { mutableStateOf(listOf<ExpenseEntity>()) }
     var showSheet by remember { mutableStateOf(false) }
+    var showBudgetDialog by remember { mutableStateOf(false) }
+    var budgetInputText by remember { mutableStateOf("") }
     var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
 
     var title by remember { mutableStateOf("") }
@@ -56,20 +65,25 @@ fun ExpensesScreen(
 
     val categories = listOf("Food", "Transport", "Accommodation", "Entertainment", "Shopping", "Other")
 
-    fun refreshExpenses() {
-        scope.launch(Dispatchers.IO) {
-            val db = TripCraftDatabase.getDatabase(context)
-            val dao = db.expenseDao()
-            dao.getExpensesForTrip(tripId).collect { items ->
-                withContext(Dispatchers.Main) {
-                    expenses = items
-                }
+    LaunchedEffect(tripId, selectedTripId) {
+        val db = withContext(Dispatchers.IO) { TripCraftDatabase.getDatabase(context) }
+        val targetTripId = when {
+            tripId > 0 -> tripId
+            selectedTripId > 0 -> selectedTripId
+            else -> withContext(Dispatchers.IO) {
+                db.tripDao().getAllTrips().firstOrNull()?.firstOrNull()?.id ?: 0
             }
         }
-    }
 
-    LaunchedEffect(tripId) {
-        refreshExpenses()
+        activeTripId = targetTripId
+        if (targetTripId <= 0) {
+            expenses = emptyList()
+        } else {
+            if (selectedTripId != targetTripId) {
+                prefsRepo.updateSelectedTripId(targetTripId)
+            }
+            db.expenseDao().getExpensesForTrip(targetTripId).collect { expenses = it }
+        }
     }
 
     val totalSpent = expenses.sumOf { it.amount }
@@ -79,8 +93,8 @@ fun ExpensesScreen(
         acc + (expense.category to (currentAmount + expense.amount))
     }
 
-    val remainingBudget = (tripBudget - totalSpent).coerceAtLeast(0.0)
-    val budgetUsageRatio = if (tripBudget > 0) totalSpent / tripBudget else 0.0
+    val remainingBudget = (effectiveBudget - totalSpent).coerceAtLeast(0.0)
+    val budgetUsageRatio = if (effectiveBudget > 0) totalSpent / effectiveBudget else 0.0
 
     Column(
         modifier = modifier
@@ -104,6 +118,15 @@ fun ExpensesScreen(
                 color = Navy,
                 modifier = Modifier.weight(1f)
             )
+            OutlinedButton(
+                onClick = {
+                    budgetInputText = effectiveBudget.toInt().toString()
+                    showBudgetDialog = true
+                },
+                modifier = Modifier.padding(end = 4.dp)
+            ) {
+                Text("Edit Budget", color = Navy)
+            }
             Button(
                 onClick = {
                     editingExpense = null
@@ -118,46 +141,55 @@ fun ExpensesScreen(
             }
         }
 
-        if (budgetUsageRatio >= 0.8) {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Coral),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(
-                        text = if (budgetUsageRatio >= 1.0) "⚠️ Budget Exceeded!" else "⚠️ Budget Alert: Over 80% Used",
-                        fontWeight = FontWeight.Bold,
-                        color = WarningRed
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Total Spent: $currencySymbol$totalSpent of $currencySymbol$tripBudget (Remaining: $currencySymbol${tripBudget - totalSpent})",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Navy
-                    )
+        // Budget Summary Card
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (budgetUsageRatio >= 1.0) Coral else Sage
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    budgetInputText = effectiveBudget.toInt().toString()
+                    showBudgetDialog = true
                 }
-            }
-        } else {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Sage),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        ) {
+            Column(Modifier.padding(14.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Total Spent", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                        Text("$currencySymbol$totalSpent", fontWeight = FontWeight.Bold, color = Navy, style = MaterialTheme.typography.titleLarge)
+                        Text("Total Budget", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        Text("$currencySymbol$effectiveBudget", fontWeight = FontWeight.Bold, color = Navy, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Spent", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        Text("$currencySymbol$totalSpent", fontWeight = FontWeight.Bold, color = if (budgetUsageRatio >= 1.0) WarningRed else Navy, style = MaterialTheme.typography.titleMedium)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text("Remaining", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                        Text("$currencySymbol$remainingBudget", fontWeight = FontWeight.Bold, color = Teal, style = MaterialTheme.typography.titleLarge)
+                        Text("$currencySymbol${effectiveBudget - totalSpent}", fontWeight = FontWeight.Bold, color = Teal, style = MaterialTheme.typography.titleMedium)
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { budgetUsageRatio.coerceIn(0.0, 1.0).toFloat() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                    color = if (budgetUsageRatio >= 1.0) WarningRed else Teal,
+                    trackColor = Color.White.copy(alpha = 0.7f)
+                )
+                if (budgetUsageRatio >= 0.8) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (budgetUsageRatio >= 1.0) "⚠️ Budget Exceeded!" else "⚠️ Budget Alert: Over 80% Used",
+                        fontWeight = FontWeight.Bold,
+                        color = WarningRed,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
@@ -310,12 +342,12 @@ fun ExpensesScreen(
                 Button(
                     onClick = {
                         val amountVal = amountText.toDoubleOrNull() ?: 0.0
-                        if (title.isNotBlank() && amountVal > 0) {
+                        if (title.isNotBlank() && amountVal > 0 && activeTripId > 0) {
                             scope.launch(Dispatchers.IO) {
                                 val db = TripCraftDatabase.getDatabase(context)
                                 val item = ExpenseEntity(
                                     id = editingExpense?.id ?: 0,
-                                    tripId = tripId,
+                                    tripId = activeTripId,
                                     title = title.trim(),
                                     amount = amountVal,
                                     category = category
@@ -338,5 +370,52 @@ fun ExpensesScreen(
                 }
             }
         }
+    }
+
+    if (showBudgetDialog) {
+        AlertDialog(
+            onDismissRequest = { showBudgetDialog = false },
+            title = {
+                Text(
+                    text = "Set Trip Budget",
+                    color = Navy,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter your target budget for this trip ($currencySymbol):")
+                    OutlinedTextField(
+                        value = budgetInputText,
+                        onValueChange = { budgetInputText = it },
+                        label = { Text("Budget Amount") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val newBudget = budgetInputText.toDoubleOrNull()
+                        if (newBudget != null && newBudget > 0) {
+                            scope.launch {
+                                prefsRepo.updateBudget(newBudget)
+                                showBudgetDialog = false
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Teal)
+                ) {
+                    Text("Save Budget")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBudgetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
