@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.tripcraft.app.data.journal.TripCraftDatabase
 import com.tripcraft.app.data.settings.UserPreferencesRepository
@@ -35,7 +37,16 @@ class SettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            TripCraftTheme {
+            val context = LocalContext.current
+            val prefsRepo = remember { UserPreferencesRepository(context) }
+            val darkModeSetting by prefsRepo.darkModeFlow.collectAsState(initial = "System")
+            val isDarkTheme = when (darkModeSetting) {
+                "Light" -> false
+                "Dark" -> true
+                else -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
+
+            TripCraftTheme(darkTheme = isDarkTheme) {
                 Scaffold { pad ->
                     SettingsScreen(
                         onBack = { finish() },
@@ -217,6 +228,127 @@ fun SettingsScreen(
                 ) {
                     Text("📤 Export & Share Trip Report")
                 }
+            }
+        }
+
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("📱 External Flutter Project Bridge", fontWeight = FontWeight.Bold, color = Navy, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Connect and synchronize trip itinerary, packing checklist, and expense data with an outside Flutter mobile project via Deep Link (tripcraft://flutter_bridge) & MethodChannel.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+                Button(
+                    onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val payload = com.tripcraft.app.features.flutter.FlutterBridgeManager.prepareFlutterSyncPayload(context)
+                            withContext(Dispatchers.Main) {
+                                com.tripcraft.app.features.flutter.FlutterBridgeManager.launchOutsideFlutterApp(context, payload)
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                ) {
+                    Text("⚡ Sync & Launch Outside Flutter App", color = Color.White)
+                }
+            }
+        }
+
+        // Gemini API key settings. The key remains in DataStore for this prototype;
+        // use a backend proxy before shipping a public production APK.
+        val savedGeminiKey by prefsRepo.geminiApiKeyFlow.collectAsState(initial = "")
+        var inputApiKey by remember(savedGeminiKey) { mutableStateOf(savedGeminiKey) }
+        var showApiKey by remember { mutableStateOf(false) }
+        var isTestingApiKey by remember { mutableStateOf(false) }
+
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("🔑 Google Gemini API", fontWeight = FontWeight.Bold, color = Navy, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Paste the API key created in Google AI Studio. New keys may start with AQ.; older AIza keys are also recognized. Save the key, then test the connection.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+                OutlinedTextField(
+                    value = inputApiKey,
+                    onValueChange = { inputApiKey = it },
+                    label = { Text("Gemini API Key") },
+                    placeholder = { Text("AQ... or AIza...") },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showApiKey = !showApiKey }) {
+                            Text(if (showApiKey) "Hide" else "Show")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            prefsRepo.updateGeminiApiKey(inputApiKey)
+                            Toast.makeText(context, "Gemini API key saved.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    enabled = inputApiKey.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Teal)
+                ) {
+                    Text("Save API Key")
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isTestingApiKey = true
+                            try {
+                                prefsRepo.updateGeminiApiKey(inputApiKey)
+                                val result = com.tripcraft.app.features.agent.AgenticLLMService(context).testConnection()
+                                Toast.makeText(context, "Gemini connection successful: ${result.take(80)}", Toast.LENGTH_LONG).show()
+                            } catch (error: Exception) {
+                                Toast.makeText(context, error.localizedMessage ?: "Gemini connection failed.", Toast.LENGTH_LONG).show()
+                            } finally {
+                                isTestingApiKey = false
+                            }
+                        }
+                    },
+                    enabled = inputApiKey.isNotBlank() && !isTestingApiKey,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTestingApiKey) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Testing connection...")
+                    } else {
+                        Text("Test Gemini Connection")
+                    }
+                }
+                if (savedGeminiKey.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                prefsRepo.updateGeminiApiKey("")
+                                inputApiKey = ""
+                                Toast.makeText(context, "Gemini API key removed from this device.", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Remove saved key", color = Color.Red) }
+                }
+                Text(
+                    "Security: this prototype stores the key on the device. Do not distribute an APK with a personal key embedded or saved for all users; use a secured backend proxy for production.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.Gray
+                )
             }
         }
     }
