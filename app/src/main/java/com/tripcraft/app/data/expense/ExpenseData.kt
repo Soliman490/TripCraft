@@ -29,6 +29,9 @@ interface ExpenseDao {
     @Update
     suspend fun updateExpense(expense: ExpenseEntity)
 
+    @Query("DELETE FROM expenses WHERE tripId = :tripId")
+    suspend fun deleteForTrip(tripId: Int)
+
     @Delete
     suspend fun deleteExpense(expense: ExpenseEntity)
 
