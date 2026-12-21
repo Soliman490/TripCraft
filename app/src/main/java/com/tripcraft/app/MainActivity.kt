@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +28,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -35,10 +38,12 @@ import com.tripcraft.app.contacts.ContactScreen
 import com.tripcraft.app.data.journal.TripCraftDatabase
 import com.tripcraft.app.data.journal.JournalNoteEntity
 import com.tripcraft.app.data.journal.JournalRepository
+import com.tripcraft.app.data.settings.UserPreferencesRepository
 import com.tripcraft.app.ui.theme.TripCraftTheme
 import com.tripcraft.app.viewmodel.JournalViewModel
 import com.tripcraft.app.features.trips.TripRepository
 import com.tripcraft.app.features.trips.TripViewModel
+import kotlinx.coroutines.launch
 
 private val Navy = Color(0xFF17243A)
 private val Teal = Color(0xFF18A999)
@@ -75,7 +80,16 @@ class MainActivity : ComponentActivity() {
 
 
         setContent {
-            TripCraftTheme {
+            val context = LocalContext.current
+            val prefsRepo = remember { UserPreferencesRepository(context) }
+            val darkModeSetting by prefsRepo.darkModeFlow.collectAsState(initial = "System")
+            val isDarkTheme = when (darkModeSetting) {
+                "Light" -> false
+                "Dark" -> true
+                else -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
+
+            TripCraftTheme(darkTheme = isDarkTheme) {
                 val journalViewModel: JournalViewModel = viewModel(
                     factory = factory
                 )
@@ -94,17 +108,79 @@ class MainActivity : ComponentActivity() {
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripCraftHome(
     journalViewModel: JournalViewModel,
     tripViewModel: TripViewModel
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
-    val context = LocalContext.current
+    // Keep the same screen indexes because the AI agent's navigation tool uses them:
+    // 0 Trips, 1 Expenses, 2 Packing, 3 Journal, 4 Contacts, 5 AI Agent, 6 Settings.
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var menuExpanded by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
-        containerColor = PageBackground,
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            // This app bar belongs to the activity's Scaffold, so it stays fixed
+            // while the content below changes between screens.
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "TripCraft",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                navigationIcon = {
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Open navigation menu"
+                            }
+                        ) {
+                            Text(
+                                text = "☰",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Itinerary") },
+                                leadingIcon = { Text("🗓") },
+                                onClick = {
+                                    selectedTab = 1
+                                    menuExpanded = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI Agent") },
+                                leadingIcon = { Text("🤖") },
+                                onClick = {
+                                    selectedTab = 6
+                                    menuExpanded = false
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Text("⚙") },
+                                onClick = {
+                                    selectedTab = 7
+                                    menuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            )
+        },
         bottomBar = {
+            // Primary destinations in the bottom navigation.
             NavigationBar {
                 NavigationBarItem(
                     selected = selectedTab == 0,
@@ -116,44 +192,40 @@ fun TripCraftHome(
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Text("💰") },
-                    label = { Text("Expenses") }
+                    icon = { Text("🗓") },
+                    label = { Text("Itinerary") }
                 )
 
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Text("📖") },
-                    label = { Text("Journal") }
+                    icon = { Text("💰") },
+                    label = { Text("Expenses") }
                 )
 
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
-                    icon = { Text("☎") },
-                    label = { Text("Contacts") }
+                    icon = { Text("🎒") },
+                    label = { Text("Packing") }
                 )
 
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
-                    icon = { Text("⚙") },
-                    label = { Text("Settings") }
+                    icon = { Text("📖") },
+                    label = { Text("Journal") }
                 )
+
                 NavigationBarItem(
-                    selected = false,
-                    onClick = {
-                        val intent = Intent(context, PackingActivity::class.java)
-                        intent.putExtra("ID", 1)
-                        context.startActivity(intent)
-                    },
-                    icon = { Text("🎒") },
-                    label = { Text("Packing") }
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    icon = { Text("☎") },
+                    label = { Text("Contacts") }
                 )
             }
         }
     ) { padding ->
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -161,19 +233,27 @@ fun TripCraftHome(
         ) {
             when (selectedTab) {
                 0 -> TripHubScreen(tripViewModel)
-                1 -> com.tripcraft.app.features.expenses.ExpensesScreen()
-                2 -> TravelJournalScreen(journalViewModel)
-                3 -> ContactScreen()
-                4 -> SettingsScreen()
+                1 -> ItineraryScreen()
+                2 -> com.tripcraft.app.features.expenses.ExpensesScreen()
+                3 -> com.tripcraft.app.features.packing.PackingScreen()
+                4 -> TravelJournalScreen(journalViewModel)
+                5 -> ContactScreen()
+                6 -> com.tripcraft.app.features.agent.AgentScreen(
+                    onNavigateToTab = { selectedTab = it }
+                )
+                7 -> SettingsScreen()
             }
         }
     }
 }
 
-
 @Composable
 fun TravelJournalScreen(viewModel: JournalViewModel) {
 
+    val context = LocalContext.current
+    val preferences = remember { UserPreferencesRepository(context) }
+    val savedSortOption by preferences.sortOrderFlow.collectAsState(initial = "Newest First")
+    val scope = rememberCoroutineScope()
     val notes by viewModel.allNotes.collectAsState()
 
     var showDialog by remember { mutableStateOf(false) }
@@ -184,8 +264,9 @@ fun TravelJournalScreen(viewModel: JournalViewModel) {
 
     var searchQuery by remember { mutableStateOf("") }
 
-    // Sorting states
-    var sortOption by remember { mutableStateOf("Newest First") }
+    // Keep the journal sort option synchronized with Settings and the AI agent.
+    var sortOption by remember { mutableStateOf(savedSortOption) }
+    LaunchedEffect(savedSortOption) { sortOption = savedSortOption }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
     // Search and sort memories
@@ -334,6 +415,7 @@ fun TravelJournalScreen(viewModel: JournalViewModel) {
                                     onClick = {
                                         sortOption = "Newest First"
                                         sortMenuExpanded = false
+                                        scope.launch { preferences.updateSortOrder("Newest First") }
                                     }
                                 )
 
@@ -342,6 +424,7 @@ fun TravelJournalScreen(viewModel: JournalViewModel) {
                                     onClick = {
                                         sortOption = "Highest Rating"
                                         sortMenuExpanded = false
+                                        scope.launch { preferences.updateSortOrder("Highest Rating") }
                                     }
                                 )
 
@@ -350,6 +433,7 @@ fun TravelJournalScreen(viewModel: JournalViewModel) {
                                     onClick = {
                                         sortOption = "Title A-Z"
                                         sortMenuExpanded = false
+                                        scope.launch { preferences.updateSortOrder("Title A-Z") }
                                     }
                                 )
                             }
